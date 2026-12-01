@@ -1,0 +1,16 @@
+﻿{
+  "project": "Smart Hoods",
+  "version": "1.0",
+  "lighting": [
+    { "id": "LUZ-01", "zone": "Parque Central", "baseline_intensity": 0.8 },
+    { "id": "LUZ-02", "zone": "Calle Principal", "baseline_intensity": 0.9 }
+  ],
+  "waste": [
+    { "id": "RES-01", "zone": "Esquina Norte", "capacity_liters": 1100 },
+    { "id": "RES-02", "zone": "Zona Comercial", "capacity_liters": 1100 }
+  ],
+  "mobility": [
+    { "id": "MOV-01", "name": "Carrera Principal", "lanes": 2 },
+    { "id": "MOV-02", "name": "Cruce del Barrio", "lanes": 1 }
+  ]
+}
