@@ -1,7 +1,9 @@
-﻿import csv
+import csv
 import json
 import math
 from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
 def encode_features(hour: int, weather: str, is_weekend: int) -> list[float]:
@@ -38,8 +40,8 @@ def predict_one(weights: list[float], x: list[float]) -> float:
 
 
 def main() -> None:
-    dataset_path = Path("ml/data/smart_hoods_dataset.csv")
-    models_dir = Path("ml/models")
+    dataset_path = ROOT_DIR / "ml" / "data" / "smart_hoods_dataset.csv"
+    models_dir = ROOT_DIR / "ml" / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
 
     X_all: list[list[float]] = []

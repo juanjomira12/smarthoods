@@ -1,5 +1,7 @@
 import httpx
 
+from app.config import API_TIMEOUT_SECONDS, OPEN_METEO_URL
+
 
 def map_weather_code(code: int | None) -> str:
     if code is None:
@@ -15,12 +17,11 @@ async def resolve_weather(
     requested_weather: str | None,
     latitude: float,
     longitude: float,
-    timeout_seconds: float = 4.0,
+    timeout_seconds: float = API_TIMEOUT_SECONDS,
 ) -> tuple[str, str]:
     if requested_weather in {"despejado", "nublado", "lluvia"}:
         return requested_weather, "manual"
 
-    url = "https://api.open-meteo.com/v1/forecast"
     params = {
         "latitude": latitude,
         "longitude": longitude,
@@ -29,7 +30,7 @@ async def resolve_weather(
 
     try:
         async with httpx.AsyncClient(timeout=timeout_seconds) as client:
-            response = await client.get(url, params=params)
+            response = await client.get(OPEN_METEO_URL, params=params)
             response.raise_for_status()
             data = response.json()
             weather_code = data.get("current", {}).get("weather_code")

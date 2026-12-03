@@ -1,9 +1,11 @@
-﻿import json
+import json
 from pathlib import Path
 from train_models import encode_features, predict_one
 
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
-def load_models(models_dir: Path = Path("ml/models")) -> dict[str, list[float]]:
+
+def load_models(models_dir: Path = ROOT_DIR / "ml" / "models") -> dict[str, list[float]]:
     models = {}
     for name in ("lighting_model", "waste_model", "mobility_model"):
         data = json.loads((models_dir / f"{name}.json").read_text(encoding="utf-8-sig"))
@@ -11,7 +13,7 @@ def load_models(models_dir: Path = Path("ml/models")) -> dict[str, list[float]]:
     return models
 
 
-def load_catalog(catalog_path: Path = Path("ml/data/catalog.json")) -> dict:
+def load_catalog(catalog_path: Path = ROOT_DIR / "ml" / "data" / "catalog.json") -> dict:
     return json.loads(catalog_path.read_text(encoding="utf-8-sig"))
 
 
