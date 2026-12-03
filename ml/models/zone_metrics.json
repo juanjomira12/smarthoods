@@ -1,0 +1,16 @@
+{
+  "waste": {
+    "mae": {
+      "LinearRegression": 1.9518,
+      "RandomForest": 2.0336
+    },
+    "selected": "LinearRegression"
+  },
+  "mobility": {
+    "mae": {
+      "LinearRegression": 0.0258,
+      "RandomForest": 0.0267
+    },
+    "selected": "LinearRegression"
+  }
+}
