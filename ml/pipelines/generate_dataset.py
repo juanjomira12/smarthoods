@@ -1,4 +1,4 @@
-﻿import csv
+import csv
 import itertools
 import random
 from pathlib import Path
@@ -38,7 +38,7 @@ for hour, weather, is_weekend in itertools.product(hours, weathers, weekend_flag
             "congestion_level": round(congestion_level, 3),
         })
 
-out_path = Path("ml/data/smart_hoods_dataset.csv")
+out_path = Path(__file__).resolve().parents[2] / "ml" / "data" / "smart_hoods_dataset.csv"
 out_path.parent.mkdir(parents=True, exist_ok=True)
 with out_path.open("w", newline="", encoding="utf-8") as f:
     writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
