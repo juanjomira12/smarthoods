@@ -1,4 +1,5 @@
 import json
+import math
 from functools import lru_cache
 from pathlib import Path
 
@@ -36,6 +37,16 @@ def predict_zones(axis: str, items: list[dict], hour: int, weather: str, is_week
     return [round(max(low, min(high, float(v))), decimals) for v in entry["model"].predict(X)]
 
 
+LIGHTS_OFF_THRESHOLD = 0.85
+WEATHER_LIGHT_FACTOR = {"despejado": 1.0, "nublado": 0.6, "lluvia": 0.35}
+
+
+def natural_light(hour: int, weather: str) -> float:
+    """Luz natural estimada de 0 (noche) a 1 (sol maximo)."""
+    elevation = max(0.0, math.sin((hour - 6) / 12 * math.pi))
+    return round(elevation * WEATHER_LIGHT_FACTOR[weather], 3)
+
+
 def simulate_scenario(hour: int, weather: str, is_weekend: int) -> dict:
     if not isinstance(hour, int) or not (0 <= hour <= 23):
         raise ValueError("La hora debe ser un entero entre 0 y 23.")
@@ -56,15 +67,25 @@ def simulate_scenario(hour: int, weather: str, is_weekend: int) -> dict:
     waste_val = round(sum(waste_by_zone) / len(waste_by_zone), 2)
     mobility_val = round(sum(mobility_by_zone) / len(mobility_by_zone), 3)
 
+    # Con sol alto (o a las 12) el alumbrado se apaga por completo
+    sun = natural_light(hour, weather)
+    lights_off = hour == 12 or sun >= LIGHTS_OFF_THRESHOLD
+    model_demand = light_val
+    if lights_off:
+        light_val = 0.0
+
     return {
         "scenario": {"hour": hour, "weather": weather, "is_weekend": bool(is_weekend)},
         "lighting": {
             "demand": light_val,
-            "status": "alta" if light_val >= 0.65 else ("media" if light_val >= 0.35 else "baja"),
+            "model_demand": model_demand,
+            "natural_light": sun,
+            "lights_off": lights_off,
+            "status": "apagada" if lights_off else "alta" if light_val >= 0.65 else ("media" if light_val >= 0.35 else "baja"),
             "items": [
                 {
                     **item,
-                    "predicted_intensity": round(min(1.0, item["baseline_intensity"] * (0.5 + 0.6 * light_val)), 3),
+                    "predicted_intensity": 0.0 if lights_off else round(min(1.0, item["baseline_intensity"] * (0.5 + 0.6 * light_val)), 3),
                 }
                 for item in catalog["lighting"]
             ],

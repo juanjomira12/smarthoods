@@ -18,11 +18,11 @@
 
 | Predicción | Valor | Estado |
 |---|---|---|
-| Iluminación | 17 % | baja |
+| Iluminación | 0 % | apagada |
 | Residuos | 49 % (RES-01: 42 %, RES-02: 56 %) | prioridad media |
 | Movilidad | 24 % (MOV-01: 20 %, MOV-02: 28 %) | fluida |
 
-**Qué decir:** "De día se necesita poca iluminación y el tráfico está fluido."
+**Qué decir:** "Con sol alto las luces se apagan por completo y el tráfico está fluido."
 
 ![Mediodía despejado](capturas/mediodia.png)
 

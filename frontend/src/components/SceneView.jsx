@@ -2,18 +2,21 @@ import { useEffect, useRef } from "react";
 import { NeighborhoodScene } from "../scene/NeighborhoodScene";
 
 /** Monta la escena three.js y le pasa los cambios de estado de React. */
-export default function SceneView({ hour, weather, simData, layers, view, focusReq, selectedId, onSelect, onStats }) {
+export default function SceneView({ hour, weather, simData, layers, view, focusReq, selectedId, feed, apiRef, onSelect, onStats, onEvent, onCamera }) {
   const mountRef = useRef(null);
   const sceneRef = useRef(null);
-  const cbRef = useRef({ onSelect, onStats });
-  cbRef.current = { onSelect, onStats };
+  const cbRef = useRef({ onSelect, onStats, onEvent, onCamera });
+  cbRef.current = { onSelect, onStats, onEvent, onCamera };
 
   useEffect(() => {
     const s = new NeighborhoodScene(mountRef.current, {
       onSelect: (id) => cbRef.current.onSelect?.(id),
-      onStats: (st) => cbRef.current.onStats?.(st)
+      onStats: (st) => cbRef.current.onStats?.(st),
+      onEvent: (e) => cbRef.current.onEvent?.(e),
+      onCamera: (id) => cbRef.current.onCamera?.(id)
     });
     sceneRef.current = s;
+    if (apiRef) apiRef.current = s;
     return () => {
       s.dispose();
       sceneRef.current = null;
@@ -31,6 +34,10 @@ export default function SceneView({ hour, weather, simData, layers, view, focusR
   useEffect(() => {
     sceneRef.current?.setLayers(layers);
   }, [layers]);
+
+  useEffect(() => {
+    sceneRef.current?.setFeed(feed?.id, feed?.canvas);
+  }, [feed]);
 
   useEffect(() => {
     if (view.n) sceneRef.current?.setView(view.key);

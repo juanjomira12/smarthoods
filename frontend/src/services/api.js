@@ -1,4 +1,5 @@
 import { simulateLocally } from "./localModel";
+import { applyNaturalLight } from "./naturalLight";
 
 export const API_BASE_URL = import.meta.env?.VITE_API_URL || "http://127.0.0.1:8000";
 
@@ -27,11 +28,11 @@ export async function fetchSimulation({ hour, weather, isWeekend, autoWeather = 
       throw new Error(errData.detail || `Error HTTP ${response.status}`);
     }
     const data = await response.json();
-    return { ...data, engine: "api" };
+    return applyNaturalLight({ ...data, engine: "api" });
   } catch (err) {
     if (err instanceof TypeError || err.name === "AbortError") {
       // API caída o sin red: modelo local en el navegador
-      return simulateLocally({ hour: body.hour, weather: weather || "despejado", isWeekend: body.is_weekend });
+      return applyNaturalLight(simulateLocally({ hour: body.hour, weather: weather || "despejado", isWeekend: body.is_weekend }));
     }
     throw err;
   } finally {
