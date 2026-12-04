@@ -10,11 +10,20 @@ ESCENARIO = {"hour": 12, "weather": "despejado", "is_weekend": False}
 
 
 def test_simulate_scenario_devuelve_tres_predicciones():
-    result = simulate_scenario(hour=12, weather="despejado", is_weekend=0)
+    result = simulate_scenario(hour=20, weather="despejado", is_weekend=0)
 
     assert 0.05 <= result["lighting"]["demand"] <= 1.0
     assert 5.0 <= result["waste"]["fill_pct"] <= 100.0
     assert 0.05 <= result["mobility"]["congestion_level"] <= 1.0
+
+
+@pytest.mark.parametrize("weather", ["despejado", "nublado", "lluvia"])
+def test_a_mediodia_se_apagan_las_luces(weather):
+    lighting = simulate_scenario(hour=12, weather=weather, is_weekend=0)["lighting"]
+
+    assert lighting["lights_off"] is True
+    assert lighting["demand"] == 0
+    assert all(item["predicted_intensity"] == 0 for item in lighting["items"])
 
 
 def test_endpoint_simulate_responde_200():

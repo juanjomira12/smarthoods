@@ -59,7 +59,7 @@ smarthoods/
 │   ├── data/             # Catálogo de IDs y datos sintéticos
 │   ├── models/           # Modelos entrenados y métricas
 │   └── pipelines/        # Generación de datos, entrenamiento y predicción
-├── tests/                # Pruebas (pendientes)
+├── tests/                # Pruebas con pytest
 └── .env.example
 ```
 
@@ -126,7 +126,9 @@ Se necesitan **dos terminales**, ambas en la carpeta `smarthoods`.
 npm --prefix frontend run dev
 ```
 
-Abre `http://localhost:5173/`. La documentación interactiva de la API está en `http://127.0.0.1:8000/docs`.
+Si Windows bloquea Vite (Rollup), usa `npm --prefix frontend run dev:win`.
+
+Abre `http://127.0.0.1:5173/`. La documentación interactiva de la API está en `http://127.0.0.1:8000/docs`.
 
 Para detener cada servidor, pulsa `Ctrl+C`.
 
@@ -165,7 +167,12 @@ La respuesta incluye `scenario`, `lighting`, `waste`, `mobility` y `weather_sour
 
 ## Pruebas
 
-Todavía no hay pruebas automatizadas.
+Pruebas automáticas:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest tests
+```
 
 Comprobación manual:
 
