@@ -1,10 +1,16 @@
-﻿import json
+import json
 import math
+from functools import lru_cache
 from pathlib import Path
+
+import joblib
 from train_models import encode_features, predict_one
+from zone_features import encode_zone_features
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
 
 
-def load_models(models_dir: Path = Path("ml/models")) -> dict[str, list[float]]:
+def load_models(models_dir: Path = ROOT_DIR / "ml" / "models") -> dict[str, list[float]]:
     models = {}
     for name in ("lighting_model", "waste_model", "mobility_model"):
         data = json.loads((models_dir / f"{name}.json").read_text(encoding="utf-8-sig"))
@@ -12,8 +18,23 @@ def load_models(models_dir: Path = Path("ml/models")) -> dict[str, list[float]]:
     return models
 
 
-def load_catalog(catalog_path: Path = Path("ml/data/catalog.json")) -> dict:
+def load_catalog(catalog_path: Path = ROOT_DIR / "ml" / "data" / "catalog.json") -> dict:
     return json.loads(catalog_path.read_text(encoding="utf-8-sig"))
+
+
+@lru_cache(maxsize=1)
+def load_zone_models(path: Path = ROOT_DIR / "ml" / "models" / "zone_models.joblib") -> dict:
+    return joblib.load(path)
+
+
+def predict_zones(axis: str, items: list[dict], hour: int, weather: str, is_weekend: int,
+                  low: float, high: float, decimals: int) -> list[float]:
+    entry = load_zone_models()[axis]
+    X = [
+        encode_zone_features(hour, weather, is_weekend, item.get("zone") or item["name"], entry["zones"])
+        for item in items
+    ]
+    return [round(max(low, min(high, float(v))), decimals) for v in entry["model"].predict(X)]
 
 
 LIGHTS_OFF_THRESHOLD = 0.85
@@ -37,12 +58,14 @@ def simulate_scenario(hour: int, weather: str, is_weekend: int) -> dict:
     x = encode_features(hour, weather, int(bool(is_weekend)))
 
     raw_light = predict_one(models["lighting_model"], x)
-    raw_waste = predict_one(models["waste_model"], x)
-    raw_mobility = predict_one(models["mobility_model"], x)
 
     light_val = round(max(0.05, min(1.0, raw_light)), 3)
-    waste_val = round(max(5.0, min(100.0, raw_waste)), 2)
-    mobility_val = round(max(0.05, min(1.0, raw_mobility)), 3)
+    wk = int(bool(is_weekend))
+    waste_by_zone = predict_zones("waste", catalog["waste"], hour, weather, wk, 5.0, 100.0, 2)
+    mobility_by_zone = predict_zones("mobility", catalog["mobility"], hour, weather, wk, 0.05, 1.0, 3)
+    # el valor general es el promedio de las zonas
+    waste_val = round(sum(waste_by_zone) / len(waste_by_zone), 2)
+    mobility_val = round(sum(mobility_by_zone) / len(mobility_by_zone), 3)
 
     # Con sol alto (o a las 12) el alumbrado se apaga por completo
     sun = natural_light(hour, weather)
@@ -71,16 +94,16 @@ def simulate_scenario(hour: int, weather: str, is_weekend: int) -> dict:
             "fill_pct": waste_val,
             "priority": "alta" if waste_val >= 75 else ("media" if waste_val >= 45 else "baja"),
             "items": [
-                {**item, "predicted_fill_pct": waste_val}
-                for item in catalog["waste"]
+                {**item, "predicted_fill_pct": value}
+                for item, value in zip(catalog["waste"], waste_by_zone)
             ],
         },
         "mobility": {
             "congestion_level": mobility_val,
             "status": "congestionada" if mobility_val >= 0.65 else ("moderada" if mobility_val >= 0.4 else "fluida"),
             "items": [
-                {**item, "predicted_congestion": mobility_val}
-                for item in catalog["mobility"]
+                {**item, "predicted_congestion": value}
+                for item, value in zip(catalog["mobility"], mobility_by_zone)
             ],
         },
     }
