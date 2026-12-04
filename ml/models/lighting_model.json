@@ -1,0 +1,27 @@
+{
+  "model_name": "lighting_model",
+  "feature_order": [
+    "bias",
+    "hour_norm",
+    "is_night",
+    "is_rush",
+    "is_weekend",
+    "w_despejado",
+    "w_nublado",
+    "w_lluvia"
+  ],
+  "weights": [
+    0.223281,
+    -0.023959,
+    0.655229,
+    0.002319,
+    -0.000807,
+    -0.043534,
+    0.098962,
+    0.167854
+  ],
+  "metrics": {
+    "mae": 0.0334,
+    "rmse": 0.0383
+  }
+}
