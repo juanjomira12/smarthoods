@@ -4,6 +4,9 @@ import { CSS2DRenderer, CSS2DObject } from "three/examples/jsm/renderers/CSS2DRe
 import { Environment } from "./environment";
 import { buildCity } from "./city";
 import { TrafficSim } from "./traffic";
+import { GarbageTruck } from "./garbageTruck";
+import { SecuritySystem, CAMERAS } from "./security";
+import { Disasters } from "./disasters";
 import { nightMaterials, headlightMat, taillightMat, headPoolMat } from "./models";
 
 export const CAMERA_VIEWS = {
@@ -26,10 +29,12 @@ const levelColor = (v, lo, hi) => (v >= hi ? "#ef4444" : v >= lo ? "#f59e0b" : "
 const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 export class NeighborhoodScene {
-  constructor(container, { onSelect, onStats } = {}) {
+  constructor(container, { onSelect, onStats, onEvent, onCamera } = {}) {
     this.container = container;
     this.onSelect = onSelect;
     this.onStats = onStats;
+    this.onEvent = onEvent;
+    this.onCamera = onCamera;
     this.layers = { lighting: true, waste: true, mobility: true };
     this.data = null;
     this.selected = null;
@@ -68,11 +73,21 @@ export class NeighborhoodScene {
     this.controls.screenSpacePanning = false;
     this.controls.addEventListener("start", () => {
       this.flight = null;
+      this.follow = null;
     });
 
     this.env = new Environment(this.scene);
     this.city = buildCity(this.scene);
     this.traffic = new TrafficSim(this.scene);
+    const emit = (e) => this.onEvent?.(e);
+    this.truck = new GarbageTruck(this.scene, this.city, this.traffic, emit);
+    this.security = new SecuritySystem(this.scene, this.traffic, emit);
+    this.city.selectables.push(...this.security.selectables);
+    this.disasters = new Disasters(this.scene, emit);
+    this.autoEvents = false;
+    this.nextAuto = 20;
+    this.feedTimer = 0;
+    this.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     this.#buildLabels();
     this.#buildSelectionRing();
@@ -130,7 +145,8 @@ export class NeighborhoodScene {
       down = null;
       if (moved) return;
       const id = this.#pick(e);
-      if (id) this.select(id, true);
+      if (id && CAMERAS[id]) this.onCamera?.(id);
+      else if (id) this.select(id, true);
     };
     this._onMove = (e) => {
       if (down) return;
@@ -181,7 +197,7 @@ export class NeighborhoodScene {
   }
 
   setScenario(hour, weather) {
-    this.env.setTarget(hour, weather);
+    this.hour = hour;
     this.weather = weather;
   }
 
@@ -206,16 +222,11 @@ export class NeighborhoodScene {
     this.data = data;
     if (!data) return;
     // residuos
-    (data.waste?.items || []).forEach((item) => {
-      const st = this.city.stations[item.id];
-      const pct = item.predicted_fill_pct ?? data.waste.fill_pct;
-      st?.userData.setFill(pct);
-      this.#setLabel(item.id, `${Math.round(pct)}%`, levelColor(pct, 45, 75));
-    });
+    this.truck.setPredictions(data.waste?.items || []);
     // iluminación
     (data.lighting?.items || []).forEach((item) => {
       const v = item.predicted_intensity ?? data.lighting.demand;
-      this.#setLabel(item.id, `${Math.round(v * 100)}%`, v >= 0.65 ? "#facc15" : v >= 0.35 ? "#fde68a" : "#94a3b8");
+      this.#setLabel(item.id, v === 0 ? "apagada" : `${Math.round(v * 100)}%`, v === 0 ? "#64748b" : v >= 0.65 ? "#facc15" : v >= 0.35 ? "#fde68a" : "#94a3b8");
     });
     // movilidad
     const roadLevels = {};
@@ -260,7 +271,90 @@ export class NeighborhoodScene {
     }
   }
 
+  // --- sucesos
+  fillContainers() {
+    this.truck.fillAll();
+  }
+
+  startRobbery(camId) {
+    this.security.startRobbery(camId);
+    const inc = this.security.incident;
+    if (!inc) return;
+    this.onCamera?.(inc.id);
+    const [a, b] = CAMERAS[inc.id].run;
+    const target = new THREE.Vector3((a[0] + b[0]) / 2, 1, a[1]);
+    const north = a[1] < 13;
+    this.follow = null;
+    this.flyTo(target.clone().add(new THREE.Vector3(-16, 15, north ? 24 : -24)), target);
+  }
+
+  startDisaster(type) {
+    this.disasters.start(type);
+    this.setView("general");
+  }
+
+  stopDisaster() {
+    this.disasters.stop();
+  }
+
+  setAutoEvents(on) {
+    this.autoEvents = on;
+    this.nextAuto = 8;
+  }
+
+  setFeed(camId, canvas) {
+    this.feedCam = camId;
+    this.feedCanvas = canvas;
+  }
+
+  followTruck() {
+    if (!this.truck.g.visible) return;
+    const p = this.truck.g.position;
+    this.follow = null;
+    const d = this.truck.dir;
+    const right = new THREE.Vector3(-d.z, 0, d.x);
+    const target = p.clone().setY(1.5);
+    // desde el lado de la calle opuesto al brazo, un poco por delante
+    this.flyTo(target.clone().addScaledVector(d, 11).addScaledVector(right, -16).setY(12), target, 0.9);
+    this.followNext = true;
+  }
+
+  #autoTick(dt) {
+    if (!this.autoEvents || this.security.incident || this.disasters.active) return;
+    this.nextAuto -= dt;
+    if (this.nextAuto > 0) return;
+    this.nextAuto = 25 + Math.random() * 25;
+    if (Math.random() < 0.6) this.startRobbery();
+    else this.startDisaster(["terremoto", "tormenta", "inundacion"][Math.floor(Math.random() * 3)]);
+  }
+
+  /** Dibuja la señal de la cámara en un lienzo aparte, a unos 12 cuadros/s. */
+  #renderFeed(dt) {
+    this.feedTimer += dt;
+    const cv = this.feedCanvas;
+    if (!cv || !this.feedCam || this.feedTimer < 0.08) return;
+    this.feedTimer = 0;
+    const r = this.renderer;
+    const size = r.getSize(new THREE.Vector2());
+    const w = Math.min(cv.width, size.x);
+    const h = Math.min(cv.height, size.y);
+    const pr = r.getPixelRatio();
+    const cones = Object.values(this.security.cams).flatMap((c) => [c.cone, c.head]);
+    const was = cones.map((c) => c.visible);
+    cones.forEach((c) => (c.visible = false));
+    this.selRing.material.visible = false;
+    r.setViewport(0, 0, w, h);
+    r.render(this.scene, this.security.lensFor(this.feedCam));
+    r.setViewport(0, 0, size.x, size.y);
+    this.selRing.material.visible = true;
+    cones.forEach((c, i) => (c.visible = was[i]));
+    const src = r.domElement;
+    cv.getContext("2d").drawImage(src, 0, src.height - h * pr, w * pr, h * pr, 0, 0, cv.width, cv.height);
+  }
+
   setView(key) {
+    this.follow = null;
+    this.followNext = false;
     const v = CAMERA_VIEWS[key] || CAMERA_VIEWS.general;
     this.flyTo(new THREE.Vector3(...v.pos), new THREE.Vector3(...v.target));
   }
@@ -288,16 +382,35 @@ export class NeighborhoodScene {
       const k = easeInOut(Math.min(1, f.t));
       this.camera.position.lerpVectors(f.fromPos, f.toPos, k);
       this.controls.target.lerpVectors(f.fromTarget, f.toTarget, k);
-      if (f.t >= 1) this.flight = null;
+      if (f.t >= 1) {
+        this.flight = null;
+        if (this.followNext) this.follow = this.truck.g.position.clone();
+        this.followNext = false;
+      }
+    } else if (this.follow) {
+      // la cámara acompaña al camión
+      const delta = this.truck.g.position.clone().sub(this.follow);
+      if (!this.truck.g.visible || delta.length() > 10) this.follow = null;
+      else {
+        this.camera.position.add(delta);
+        this.controls.target.add(delta);
+        this.follow.copy(this.truck.g.position);
+      }
     }
     this.controls.update();
 
+    this.#autoTick(dt);
+    this.disasters.update(dt, t, this.reducedMotion);
+    this.env.setTarget(this.hour ?? 12, this.disasters.weather || this.weather);
     this.env.update(dt, t);
+    const power = this.disasters.powerFactor(t);
+    const quaking = this.disasters.active === "terremoto";
     const dark = this.env.darkness;
     const rain = this.env.state.rain;
 
     // ventanas y vitrinas
-    const winI = Math.max(0, dark - 0.15) * 1.5;
+    const lightsOff = Boolean(this.data?.lighting?.lights_off);
+    const winI = lightsOff ? 0 : Math.max(0, dark - 0.15) * 1.5 * power;
     nightMaterials.forEach((m) => {
       m.emissiveIntensity = winI;
     });
@@ -314,13 +427,13 @@ export class NeighborhoodScene {
       if (!this.layers.lighting) level = dark > 0.45 ? 1 : 0; // alumbrado convencional on/off
       else {
         const it = items.find((i) => i.id === gid);
-        level = it ? it.predicted_intensity : Math.min(1, 0.5 + 0.6 * demand) * 0.85;
+        level = lightsOff ? 0 : it ? it.predicted_intensity : Math.min(1, 0.5 + 0.6 * demand) * 0.85;
       }
       grp.current = (grp.current ?? level) + (level - (grp.current ?? level)) * Math.min(1, dt * 3);
-      const L = grp.current;
+      const L = grp.current < 0.004 ? 0 : grp.current * power;
       const pulse = this.selected === gid ? 0.15 * (1 + Math.sin(t * 5)) : 0;
-      grp.mats.bulb.emissiveIntensity = 0.15 + L * (0.6 + 2.6 * dark) + pulse * 4;
-      grp.mats.glow.opacity = Math.min(1, L * (0.15 + 0.85 * dark) + pulse);
+      grp.mats.bulb.emissiveIntensity = L * (0.75 + 2.6 * dark) + (L > 0 ? pulse * 4 : 0);
+      grp.mats.glow.opacity = Math.min(1, L * (0.15 + 0.85 * dark) + (L > 0 ? pulse : 0));
       grp.mats.pool.opacity = L * dark * 0.75;
       (grp.lights || []).forEach((pl) => {
         pl.intensity = L * dark * 60;
@@ -333,6 +446,11 @@ export class NeighborhoodScene {
     taillightMat.emissiveIntensity = 0.4 + lightsOn * 2.2;
     headPoolMat.opacity = lightsOn * 0.4;
 
+    this.traffic.halted = quaking || Boolean(this.security.stopTraffic);
+    this.traffic.speedFactor = this.disasters.active === "inundacion" ? 0.3 : 1;
+    this.truck.update(dt, t, quaking);
+    this.security.update(dt, t);
+    Object.entries(this.truck.levels).forEach(([id, l]) => this.#setLabel(id, `${Math.round(l)}%`, levelColor(l, 45, 75)));
     const signal = this.traffic.update(dt);
     this.city.trafficLights.forEach((tl) => tl.obj.userData.setState(signal[tl.axis]));
 
@@ -351,7 +469,7 @@ export class NeighborhoodScene {
     this.city.pedestrians.forEach((p) => {
       const u = p.userData;
       p.visible = u.rank < crowd;
-      if (!p.visible) return;
+      if (!p.visible || quaking) return;
       u.s = (u.s + u.speed * dt + u.perim) % u.perim;
       const { x0, x1, z0, z1 } = u.loop;
       const W = x1 - x0;
@@ -390,8 +508,11 @@ export class NeighborhoodScene {
       this.selRing.rotation.z += dt * 0.6;
     }
 
+    this.#renderFeed(dt);
+    this.camera.position.add(this.disasters.shake);
     this.renderer.render(this.scene, this.camera);
     this.labelRenderer.render(this.scene, this.camera);
+    this.camera.position.sub(this.disasters.shake);
 
     this.statsTimer += dt;
     if (this.statsTimer > 0.5 && this.onStats) {
@@ -399,7 +520,12 @@ export class NeighborhoodScene {
       this.onStats({
         speed: this.traffic.averageSpeedKmh,
         vehicles: this.traffic.vehicleCount,
-        signal: signal.EW
+        signal: signal.EW,
+        levels: { ...this.truck.levels },
+        truck: this.truck.status,
+        truckOut: this.truck.g.visible,
+        incident: this.security.incident ? { ...this.security.incident } : null,
+        disaster: this.disasters.active
       });
     }
   }

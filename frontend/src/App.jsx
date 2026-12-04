@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchSimulation } from "./services/api";
 import { MODEL_METRICS } from "./services/localModel";
 import SceneView from "./components/SceneView";
+import ControlCenter, { AlertBanner, CameraFeed } from "./components/ControlCenter";
 import { CAMERA_VIEWS } from "./scene/NeighborhoodScene";
 import "./App.css";
 
@@ -21,7 +22,7 @@ const AXES = {
 const ID_AXIS = { LUZ: "lighting", RES: "waste", MOV: "mobility" };
 
 const statusTone = (s) =>
-  ({ alta: "bad", congestionada: "bad", media: "warn", moderada: "warn", baja: "good", fluida: "good" })[s] || "neutral";
+  ({ alta: "bad", congestionada: "bad", media: "warn", moderada: "warn", baja: "good", fluida: "good", apagada: "good" })[s] || "neutral";
 
 function fmtHour(h) {
   return `${String(h).padStart(2, "0")}:00`;
@@ -46,7 +47,12 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [playing, setPlaying] = useState(false);
-  const [live, setLive] = useState({ speed: 0, vehicles: 0, signal: "green" });
+  const [live, setLive] = useState({ speed: 0, vehicles: 0, signal: "green", levels: {}, truck: "En la base" });
+  const [log, setLog] = useState([]);
+  const [camId, setCamId] = useState(null);
+  const [feedCanvas, setFeedCanvas] = useState(null);
+  const [autoEvents, setAutoEvents] = useState(false);
+  const sceneApi = useRef(null);
   const reqId = useRef(0);
 
   const autoWeather = weatherKey === "auto";
@@ -82,6 +88,13 @@ export default function App() {
     return () => clearInterval(t);
   }, [playing]);
 
+  const feed = useMemo(() => ({ id: camId, canvas: feedCanvas }), [camId, feedCanvas]);
+  const hourRef = useRef(hour);
+  hourRef.current = hour;
+  const addLog = useCallback((e) => {
+    setLog((l) => [{ ...e, id: `${Date.now()}-${Math.random()}`, at: fmtHour(hourRef.current) }, ...l].slice(0, 30));
+  }, []);
+
   const selectFromPanel = (id) => {
     setSelectedId(id);
     setFocusReq({ id, n: Date.now() });
@@ -110,6 +123,10 @@ export default function App() {
         selectedId={selectedId}
         onSelect={setSelectedId}
         onStats={setLive}
+        onEvent={addLog}
+        onCamera={setCamId}
+        feed={feed}
+        apiRef={sceneApi}
       />
 
       {/* -------- cabecera flotante -------- */}
@@ -136,6 +153,9 @@ export default function App() {
           {loading ? "Calculando…" : simData?.engine === "api" ? "API conectada" : "Modelo local"}
         </div>
       </header>
+
+      <AlertBanner live={live} onStop={() => sceneApi.current?.stopDisaster()} />
+      {camId && <CameraFeed id={camId} incident={live.incident} hour={fmtHour(hour)} onCanvas={setFeedCanvas} onSelect={setCamId} onClose={() => setCamId(null)} />}
 
       {/* -------- vistas de cámara -------- */}
       <nav className="views" aria-label="Vistas de cámara">
@@ -196,6 +216,22 @@ export default function App() {
           )}
         </section>
 
+        <ControlCenter
+          live={live}
+          log={log}
+          camId={camId}
+          autoEvents={autoEvents}
+          onAuto={(on) => {
+            setAutoEvents(on);
+            sceneApi.current?.setAutoEvents(on);
+          }}
+          onFill={() => sceneApi.current?.fillContainers()}
+          onFollow={() => sceneApi.current?.followTruck()}
+          onRobbery={() => sceneApi.current?.startRobbery()}
+          onDisaster={(d) => sceneApi.current?.startDisaster(d)}
+          onCamera={setCamId}
+        />
+
         {errorMsg && <div className="err">{errorMsg}</div>}
 
         <section>
@@ -214,14 +250,14 @@ export default function App() {
           />
           <Kpi
             axis="waste"
-            title="Llenado de contenedores"
+            title="Llenado previsto por el modelo"
             value={waste ? Math.round(waste.fill_pct) : null}
             unit="%"
             status={waste?.priority}
             statusPrefix="prioridad"
             enabled={layers.waste}
             onToggle={() => setLayers((l) => ({ ...l, waste: !l.waste }))}
-            items={waste?.items?.map((i) => ({ id: i.id, name: i.zone, value: `${Math.round(i.predicted_fill_pct)}%` }))}
+            items={waste?.items?.map((i) => ({ id: i.id, name: i.zone, value: `${Math.round(live.levels?.[i.id] ?? i.predicted_fill_pct)}% ahora` }))}
             onItem={selectFromPanel}
             selectedId={selectedId}
           />
@@ -246,7 +282,7 @@ export default function App() {
           />
         </section>
 
-        {selected && <Detail selected={selected} simData={simData} onClose={() => setSelectedId(null)} />}
+        {selected && <Detail selected={selected} simData={simData} levels={live.levels} onClose={() => setSelectedId(null)} />}
 
         <footer className="metrics">
           Error medio (MAE): luz {MODEL_METRICS.lighting?.mae} · residuos {MODEL_METRICS.waste?.mae} pts · movilidad {MODEL_METRICS.mobility?.mae}
@@ -303,7 +339,7 @@ function Kpi({ axis, title, value, unit, status, statusPrefix, enabled, onToggle
   );
 }
 
-function Detail({ selected, simData, onClose }) {
+function Detail({ selected, simData, levels, onClose }) {
   const { axis, item } = selected;
   const ref = useRef(null);
   useEffect(() => {
@@ -316,21 +352,24 @@ function Detail({ selected, simData, onClose }) {
     rows = [
       ["Zona", item.zone],
       ["Intensidad base", `${Math.round(item.baseline_intensity * 100)}%`],
+      ["Luz natural", `${Math.round((simData.lighting.natural_light ?? 0) * 100)}%`],
       ["Intensidad recomendada", `${Math.round(v * 100)}%`],
       ["Demanda del barrio", `${Math.round(simData.lighting.demand * 100)}% (${simData.lighting.status})`]
     ];
     const saving = Math.max(0, Math.round((1 - v) * 100));
-    advice = v < 0.35 ? `Atenuar luminarias: ahorro estimado del ${saving}% frente a encendido pleno.` : v < 0.65 ? `Regulación media; ahorro estimado del ${saving}%.` : "Mantener iluminación alta por seguridad y visibilidad.";
+    advice = v === 0 ? "Apagada: hay suficiente luz del sol. Ahorro del 100%." : v < 0.35 ? `Atenuar luminarias: ahorro estimado del ${saving}% frente a encendido pleno.` : v < 0.65 ? `Regulación media; ahorro estimado del ${saving}%.` : "Mantener iluminación alta por seguridad y visibilidad.";
   } else if (axis === "waste") {
     const v = item.predicted_fill_pct;
-    const liters = Math.round((item.capacity_liters * v) / 100);
+    const now = levels?.[item.id] ?? v;
+    const liters = Math.round((item.capacity_liters * now) / 100);
     rows = [
       ["Zona", item.zone],
       ["Capacidad", `${item.capacity_liters} L × 3 contenedores`],
-      ["Llenado previsto", `${v}% (≈ ${liters} L c/u)`],
+      ["Llenado previsto", `${v}%`],
+      ["Nivel ahora (simulado)", `${Math.round(now)}% (≈ ${liters} L c/u)`],
       ["Prioridad", simData.waste.priority]
     ];
-    advice = v >= 75 ? "Programar recolección inmediata en la próxima ruta." : v >= 45 ? "Incluir en la ruta del día." : "Sin necesidad de recolección por ahora.";
+    advice = now >= 100 ? "Lleno: el camión sale automáticamente." : now >= 75 ? "Programar recolección inmediata en la próxima ruta." : now >= 45 ? "Incluir en la ruta del día." : "Sin necesidad de recolección por ahora.";
   } else {
     const v = item.predicted_congestion;
     rows = [

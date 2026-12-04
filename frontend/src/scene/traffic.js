@@ -13,6 +13,11 @@ export class TrafficSim {
     this.rnd = seeded(77);
     this.congestion = 0.3;
     this.time = 0;
+    this.externals = []; // camión y patrulla: { x, z, hx, hz, ignoreAxis }
+    this.emergency = false; // los autos se apartan y el semáforo da paso
+    this.halted = false; // terremoto: todos se detienen
+    this.speedFactor = 1; // inundación: circulan despacio
+    this.yieldShift = 0;
     this.phase = "EW";
     this.signal = { EW: "green", NS: "red" };
     const z = MAIN.mov01Z;
@@ -65,8 +70,14 @@ export class TrafficSim {
 
   #place(lane, car) {
     const m = car.mesh;
+    // con una emergencia, los carriles interiores se abren hacia afuera
+    let fixed = lane.fixed;
+    if (lane.road === "MOV-01") {
+      const off = lane.fixed - MAIN.mov01Z;
+      fixed += Math.sign(off) * (Math.abs(off) < 2 ? 0.62 : 0.2) * this.yieldShift;
+    }
     if (lane.axis === "x") {
-      m.position.set(car.u * lane.dir, 0, lane.fixed);
+      m.position.set(car.u * lane.dir, 0, fixed);
       m.rotation.y = lane.dir > 0 ? 0 : Math.PI;
     } else {
       m.position.set(lane.fixed, 0, car.u * lane.dir);
@@ -85,9 +96,12 @@ export class TrafficSim {
     else if (t < 23.5) this.signal = { EW: "red", NS: "green" };
     else this.signal = { EW: "red", NS: "amber" };
 
+    if (this.emergency) this.signal = { EW: "green", NS: "red" };
+    this.yieldShift += ((this.emergency ? 1 : 0) - this.yieldShift) * Math.min(1, dt * 3);
+
     this.lanes.forEach((lane) => {
       const cong = lane.congestion ?? this.congestion;
-      const vmax = 14 * (1 - 0.72 * cong);
+      const vmax = this.halted ? 0 : 14 * (1 - 0.72 * cong) * this.speedFactor;
       const active = lane.cars.filter((c) => c.active).sort((a, b) => b.u - a.u);
       const light = this.signal[lane.group];
       active.forEach((car, idx) => {
@@ -99,6 +113,14 @@ export class TrafficSim {
           const canClear = light === "amber" && lane.stopU - front < 4;
           if (!canClear) gap = Math.min(gap, lane.stopU - front);
         }
+        this.externals.forEach((e) => {
+          if (e.ignoreAxis === lane.axis) return;
+          const onX = lane.axis === "x";
+          const lateral = Math.abs((onX ? e.z : e.x) - lane.fixed);
+          if (lateral > (onX ? e.hz : e.hx) + 1.15) return;
+          const eu = (onX ? e.x : e.z) * lane.dir;
+          if (eu > car.u) gap = Math.min(gap, eu - (onX ? e.hx : e.hz) - front);
+        });
         const desired = vmax * car.vmul;
         const safe = Math.max(0, (gap - 1.8) / 1.1);
         const target = Math.min(desired, safe);
@@ -135,6 +157,24 @@ export class TrafficSim {
       lane.cars.forEach((c) => c.active && this.#place(lane, c));
     });
     return this.signal;
+  }
+
+  /** Distancia libre por delante de un vehículo especial. */
+  gapAhead(pos, dir, half) {
+    let best = Infinity;
+    this.lanes.forEach((lane) => {
+      const parallel = Math.abs(lane.axis === "x" ? dir.x : dir.z) > 0.7;
+      lane.cars.forEach((c) => {
+        if (!c.active) return;
+        const dx = c.mesh.position.x - pos.x;
+        const dz = c.mesh.position.z - pos.z;
+        const along = dx * dir.x + dz * dir.z;
+        const lat = Math.abs(dx * dir.z - dz * dir.x);
+        if (along <= 0 || along > 24 || lat > (parallel ? 1.7 : 1.25 + c.len / 2)) return;
+        best = Math.min(best, along - half - (parallel ? c.len / 2 : 1));
+      });
+    });
+    return best;
   }
 
   /** Promedio de velocidad actual (km/h) para mostrar en la interfaz. */

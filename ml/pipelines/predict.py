@@ -1,4 +1,5 @@
 ﻿import json
+import math
 from pathlib import Path
 from train_models import encode_features, predict_one
 
@@ -13,6 +14,16 @@ def load_models(models_dir: Path = Path("ml/models")) -> dict[str, list[float]]:
 
 def load_catalog(catalog_path: Path = Path("ml/data/catalog.json")) -> dict:
     return json.loads(catalog_path.read_text(encoding="utf-8-sig"))
+
+
+LIGHTS_OFF_THRESHOLD = 0.85
+WEATHER_LIGHT_FACTOR = {"despejado": 1.0, "nublado": 0.6, "lluvia": 0.35}
+
+
+def natural_light(hour: int, weather: str) -> float:
+    """Luz natural estimada de 0 (noche) a 1 (sol maximo)."""
+    elevation = max(0.0, math.sin((hour - 6) / 12 * math.pi))
+    return round(elevation * WEATHER_LIGHT_FACTOR[weather], 3)
 
 
 def simulate_scenario(hour: int, weather: str, is_weekend: int) -> dict:
@@ -33,15 +44,25 @@ def simulate_scenario(hour: int, weather: str, is_weekend: int) -> dict:
     waste_val = round(max(5.0, min(100.0, raw_waste)), 2)
     mobility_val = round(max(0.05, min(1.0, raw_mobility)), 3)
 
+    # Con sol alto (o a las 12) el alumbrado se apaga por completo
+    sun = natural_light(hour, weather)
+    lights_off = hour == 12 or sun >= LIGHTS_OFF_THRESHOLD
+    model_demand = light_val
+    if lights_off:
+        light_val = 0.0
+
     return {
         "scenario": {"hour": hour, "weather": weather, "is_weekend": bool(is_weekend)},
         "lighting": {
             "demand": light_val,
-            "status": "alta" if light_val >= 0.65 else ("media" if light_val >= 0.35 else "baja"),
+            "model_demand": model_demand,
+            "natural_light": sun,
+            "lights_off": lights_off,
+            "status": "apagada" if lights_off else "alta" if light_val >= 0.65 else ("media" if light_val >= 0.35 else "baja"),
             "items": [
                 {
                     **item,
-                    "predicted_intensity": round(min(1.0, item["baseline_intensity"] * (0.5 + 0.6 * light_val)), 3),
+                    "predicted_intensity": 0.0 if lights_off else round(min(1.0, item["baseline_intensity"] * (0.5 + 0.6 * light_val)), 3),
                 }
                 for item in catalog["lighting"]
             ],

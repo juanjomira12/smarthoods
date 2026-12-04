@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# salida del arranque alternativo
+dev-win/main.*
